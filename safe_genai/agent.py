@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Generic, TypeVar
 
 from safe_genai.config import AgentConfig
@@ -61,7 +60,7 @@ class SafeAgent(Generic[T]):
 
     def run(self, user_prompt: str) -> AgentResult[T]:
         """Synchronous pipeline run. Raises SafeGenAIValidationError on failure."""
-        return asyncio.run(self.run_async(user_prompt))
+        return self._pipeline.execute(user_prompt)
 
     async def run_async(self, user_prompt: str) -> AgentResult[T]:
         """Async pipeline run. Same contract as run()."""
