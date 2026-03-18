@@ -123,7 +123,7 @@ async def test_validator_passes():
     passing = _ValidationResult(passed=True, feedback="looks good")
     provider = FakeProvider(structured_response=passing)
     val = Validator(provider, "model-x")
-    result, usage = await val.avalidate(Answer(value="42"))
+    result, usage = await val.avalidate(Answer(value="42"), "What is the answer?")
     assert result.passed is True
     assert result.feedback == "looks good"
     assert isinstance(usage, Usage)
@@ -134,7 +134,7 @@ async def test_validator_fails():
     failing = _ValidationResult(passed=False, feedback="bad output")
     provider = FakeProvider(structured_response=failing)
     val = Validator(provider, "model-x")
-    result, _ = await val.avalidate(Answer(value="wrong"))
+    result, _ = await val.avalidate(Answer(value="wrong"), "What is the answer?")
     assert result.passed is False
 
 
@@ -241,6 +241,32 @@ async def test_pipeline_raises_validation_error_after_all_retries():
     assert err.feedback == "still bad"
     assert err.output == formatted
     assert err.raw_response == "raw"
+
+
+@pytest.mark.asyncio
+async def test_pipeline_skip_validation():
+    """When skip_validation=True, the validator step is not called."""
+    formatted = Answer(value="4")
+    call_count = 0
+
+    class FormatterOnlyProvider(FakeProvider):
+        def generate_structured(self, model, system_prompt, user_prompt, output_schema):
+            nonlocal call_count
+            call_count += 1
+            return formatted, _usage(20, 8)
+
+    provider = FormatterOnlyProvider(text_response="raw", text_usage=_usage(10, 5))
+    gen = Generator(provider, "m", "sys")
+    fmt = Formatter(provider, "m", Answer)
+    val = Validator(provider, "m")
+    pipeline = Pipeline(gen, fmt, val, max_retries=0)
+
+    result = await pipeline.aexecute("2+2", skip_validation=True)
+    assert result.output == formatted
+    assert result.validation_feedback == "Validation skipped"
+    assert result.attempts == 1
+    # Only 1 structured call (formatter), validator was never called
+    assert call_count == 1
 
 
 @pytest.mark.asyncio

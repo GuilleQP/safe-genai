@@ -13,7 +13,7 @@ Every call to `SafeAgent.run()` executes three steps in sequence:
 
 1. **Generate** — calls Gemini (with Google Search grounding) using your system prompt
 2. **Format** — coerces the raw text into your Pydantic schema via a second LLM call
-3. **Validate** — runs a semantic pass/fail check on the formatted output
+3. **Validate** — verifies the output fulfills the original prompt requirements, rejecting evasive non-answers (skippable via `skip_validation=True`)
 
 If validation fails, the pipeline retries from the top (configurable via `max_retries`). On final failure it raises `SafeGenAIValidationError`.
 

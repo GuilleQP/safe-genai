@@ -58,10 +58,10 @@ class SafeAgent(Generic[T]):
             max_retries=max_retries,
         )
 
-    def run(self, user_prompt: str) -> AgentResult[T]:
+    def run(self, user_prompt: str, skip_validation: bool = False) -> AgentResult[T]:
         """Synchronous pipeline run. Raises SafeGenAIValidationError on failure."""
-        return self._pipeline.execute(user_prompt)
+        return self._pipeline.execute(user_prompt, skip_validation=skip_validation)
 
-    async def run_async(self, user_prompt: str) -> AgentResult[T]:
+    async def run_async(self, user_prompt: str, skip_validation: bool = False) -> AgentResult[T]:
         """Async pipeline run. Same contract as run()."""
-        return await self._pipeline.aexecute(user_prompt)
+        return await self._pipeline.aexecute(user_prompt, skip_validation=skip_validation)

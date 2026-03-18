@@ -24,7 +24,7 @@ class Pipeline(Generic[T]):
         self._validator = validator
         self._max_retries = max_retries
 
-    def execute(self, user_prompt: str) -> AgentResult[T]:
+    def execute(self, user_prompt: str, skip_validation: bool = False) -> AgentResult[T]:
         formatted = None
         result = None
         raw = ""
@@ -38,7 +38,17 @@ class Pipeline(Generic[T]):
                 raw
             )  # raises SafeGenAIFormatterError (not retried)
             fmt_usage = fmt_usage + u
-            result, u = self._validator.validate(formatted)
+
+            if skip_validation:
+                return AgentResult(
+                    output=formatted,  # type: ignore[arg-type]
+                    raw_response=raw,
+                    validation_feedback="Validation skipped",
+                    attempts=attempt,
+                    usage=AgentUsage(generator=gen_usage, formatter=fmt_usage, validator=val_usage),
+                )
+
+            result, u = self._validator.validate(formatted, user_prompt)
             val_usage = val_usage + u
             if result.passed:
                 return AgentResult(
@@ -55,7 +65,7 @@ class Pipeline(Generic[T]):
             raw_response=raw,
         )
 
-    async def aexecute(self, user_prompt: str) -> AgentResult[T]:
+    async def aexecute(self, user_prompt: str, skip_validation: bool = False) -> AgentResult[T]:
         formatted = None
         result = None
         raw = ""
@@ -69,7 +79,17 @@ class Pipeline(Generic[T]):
                 raw
             )  # raises SafeGenAIFormatterError (not retried)
             fmt_usage = fmt_usage + u
-            result, u = await self._validator.avalidate(formatted)
+
+            if skip_validation:
+                return AgentResult(
+                    output=formatted,  # type: ignore[arg-type]
+                    raw_response=raw,
+                    validation_feedback="Validation skipped",
+                    attempts=attempt,
+                    usage=AgentUsage(generator=gen_usage, formatter=fmt_usage, validator=val_usage),
+                )
+
+            result, u = await self._validator.avalidate(formatted, user_prompt)
             val_usage = val_usage + u
             if result.passed:
                 return AgentResult(
