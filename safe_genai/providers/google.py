@@ -4,9 +4,9 @@ import os
 
 from pydantic import BaseModel
 
-from safe_genai.exceptions import SafeGenAIProviderError
+from safe_genai.exceptions import SafeGenAIGenerationError
 from safe_genai.providers.base import BaseProvider
-from safe_genai.result import Usage
+from safe_genai.result import GenerationResult, Usage
 
 
 def _extract_usage(response: object) -> Usage:
@@ -16,6 +16,49 @@ def _extract_usage(response: object) -> Usage:
     return Usage(
         input_tokens=getattr(meta, "prompt_token_count", 0) or 0,
         output_tokens=getattr(meta, "candidates_token_count", 0) or 0,
+    )
+
+
+def _stringify_reason(value: object) -> str | None:
+    """Render a finish_reason / block_reason enum-or-str into a plain string."""
+    if value is None:
+        return None
+    name = getattr(value, "name", None)
+    if name:
+        return str(name)
+    text = str(value)
+    return text or None
+
+
+def _raise_if_empty(response: object) -> None:
+    """Raise SafeGenAIGenerationError if the response has no usable text.
+
+    Inspects finish_reason and prompt_feedback so the caller can see *why*
+    the model produced nothing (safety block, MAX_TOKENS, recitation, ...).
+    """
+    if getattr(response, "text", None):
+        return
+
+    finish_reason: str | None = None
+    safety_ratings = None
+    candidates = getattr(response, "candidates", None) or []
+    if candidates:
+        first = candidates[0]
+        finish_reason = _stringify_reason(getattr(first, "finish_reason", None))
+        safety_ratings = getattr(first, "safety_ratings", None)
+
+    block_reason: str | None = None
+    prompt_feedback = getattr(response, "prompt_feedback", None)
+    if prompt_feedback is not None:
+        block_reason = _stringify_reason(getattr(prompt_feedback, "block_reason", None))
+        if safety_ratings is None:
+            safety_ratings = getattr(prompt_feedback, "safety_ratings", None)
+
+    raise SafeGenAIGenerationError(
+        finish_reason=finish_reason,
+        block_reason=block_reason,
+        safety_ratings=safety_ratings,
+        raw_response=response,
     )
 
 
@@ -65,17 +108,19 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         *,
         enable_grounding: bool = False,
-    ) -> tuple[str, Usage]:
-        try:
-            config = self._build_text_config(system_prompt, enable_grounding)
-            response = self._client.models.generate_content(
-                model=model,
-                contents=user_prompt,
-                config=config,
-            )
-            return response.text or "", _extract_usage(response)
-        except Exception as e:
-            raise SafeGenAIProviderError("GoogleGenAI", e) from e
+    ) -> GenerationResult:
+        config = self._build_text_config(system_prompt, enable_grounding)
+        response = self._client.models.generate_content(
+            model=model,
+            contents=user_prompt,
+            config=config,
+        )
+        _raise_if_empty(response)
+        return GenerationResult(
+            text=response.text,
+            raw_response=response,
+            usage=_extract_usage(response),
+        )
 
     def generate_structured(
         self,
@@ -84,20 +129,17 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         output_schema: type[BaseModel],
     ) -> tuple[BaseModel, Usage]:
-        try:
-            config = self._genai_types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                response_schema=output_schema,
-            )
-            response = self._client.models.generate_content(
-                model=model,
-                contents=user_prompt,
-                config=config,
-            )
-            return output_schema.model_validate_json(response.text), _extract_usage(response)
-        except Exception as e:
-            raise SafeGenAIProviderError("GoogleGenAI", e) from e
+        config = self._genai_types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            response_schema=output_schema,
+        )
+        response = self._client.models.generate_content(
+            model=model,
+            contents=user_prompt,
+            config=config,
+        )
+        return output_schema.model_validate_json(response.text), _extract_usage(response)
 
     async def agenerate_text(
         self,
@@ -106,17 +148,19 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         *,
         enable_grounding: bool = False,
-    ) -> tuple[str, Usage]:
-        try:
-            config = self._build_text_config(system_prompt, enable_grounding)
-            response = await self._client.aio.models.generate_content(
-                model=model,
-                contents=user_prompt,
-                config=config,
-            )
-            return response.text or "", _extract_usage(response)
-        except Exception as e:
-            raise SafeGenAIProviderError("GoogleGenAI", e) from e
+    ) -> GenerationResult:
+        config = self._build_text_config(system_prompt, enable_grounding)
+        response = await self._client.aio.models.generate_content(
+            model=model,
+            contents=user_prompt,
+            config=config,
+        )
+        _raise_if_empty(response)
+        return GenerationResult(
+            text=response.text,
+            raw_response=response,
+            usage=_extract_usage(response),
+        )
 
     async def agenerate_structured(
         self,
@@ -125,20 +169,17 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         output_schema: type[BaseModel],
     ) -> tuple[BaseModel, Usage]:
-        try:
-            config = self._genai_types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                response_schema=output_schema,
-            )
-            response = await self._client.aio.models.generate_content(
-                model=model,
-                contents=user_prompt,
-                config=config,
-            )
-            return output_schema.model_validate_json(response.text), _extract_usage(response)
-        except Exception as e:
-            raise SafeGenAIProviderError("GoogleGenAI", e) from e
+        config = self._genai_types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            response_schema=output_schema,
+        )
+        response = await self._client.aio.models.generate_content(
+            model=model,
+            contents=user_prompt,
+            config=config,
+        )
+        return output_schema.model_validate_json(response.text), _extract_usage(response)
 
     def _build_text_config(self, system_prompt: str, enable_grounding: bool) -> object:
         tools = (

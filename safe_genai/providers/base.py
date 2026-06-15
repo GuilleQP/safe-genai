@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
 
-from safe_genai.result import Usage
+from safe_genai.result import GenerationResult, Usage
 
 
 class BaseProvider(ABC):
@@ -16,7 +16,7 @@ class BaseProvider(ABC):
         user_prompt: str,
         *,
         enable_grounding: bool = False,
-    ) -> tuple[str, Usage]: ...
+    ) -> GenerationResult: ...
 
     @abstractmethod
     def generate_structured(
@@ -35,7 +35,7 @@ class BaseProvider(ABC):
         user_prompt: str,
         *,
         enable_grounding: bool = False,
-    ) -> tuple[str, Usage]: ...
+    ) -> GenerationResult: ...
 
     @abstractmethod
     async def agenerate_structured(

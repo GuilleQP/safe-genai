@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from safe_genai.exceptions import (
     SafeGenAIFormatterError,
+    SafeGenAIGenerationError,
     SafeGenAIProviderError,
     SafeGenAIValidationError,
 )
@@ -17,7 +18,7 @@ from safe_genai.pipeline.generator import Generator
 from safe_genai.pipeline.orchestrator import Pipeline
 from safe_genai.pipeline.validator import Validator, _ValidationResult
 from safe_genai.providers.base import BaseProvider
-from safe_genai.result import AgentResult, AgentUsage, Usage
+from safe_genai.result import AgentResult, AgentUsage, GenerationResult, Usage
 
 
 class Answer(BaseModel):
@@ -34,6 +35,7 @@ class FakeProvider(BaseProvider):
     def __init__(
         self,
         text_response: str = "raw text",
+        raw_response_object: object | None = None,
         structured_response: BaseModel | None = None,
         raise_on_text: Exception | None = None,
         raise_on_structured: Exception | None = None,
@@ -41,6 +43,7 @@ class FakeProvider(BaseProvider):
         structured_usage: Usage | None = None,
     ) -> None:
         self._text_response = text_response
+        self._raw_response_object = raw_response_object
         self._structured_response = structured_response
         self._raise_on_text = raise_on_text
         self._raise_on_structured = raise_on_structured
@@ -49,10 +52,14 @@ class FakeProvider(BaseProvider):
 
     def generate_text(
         self, model, system_prompt, user_prompt, *, enable_grounding=False
-    ) -> tuple[str, Usage]:
+    ) -> GenerationResult:
         if self._raise_on_text:
             raise self._raise_on_text
-        return self._text_response, self._text_usage
+        return GenerationResult(
+            text=self._text_response,
+            raw_response=self._raw_response_object,
+            usage=self._text_usage,
+        )
 
     def generate_structured(
         self, model, system_prompt, user_prompt, output_schema
@@ -63,7 +70,7 @@ class FakeProvider(BaseProvider):
 
     async def agenerate_text(
         self, model, system_prompt, user_prompt, *, enable_grounding=False
-    ) -> tuple[str, Usage]:
+    ) -> GenerationResult:
         return self.generate_text(
             model, system_prompt, user_prompt, enable_grounding=enable_grounding
         )
@@ -81,11 +88,13 @@ class FakeProvider(BaseProvider):
 
 @pytest.mark.asyncio
 async def test_generator_returns_text():
-    provider = FakeProvider(text_response="hello world")
+    sentinel = object()
+    provider = FakeProvider(text_response="hello world", raw_response_object=sentinel)
     gen = Generator(provider, "model-x", "sys")
-    text, usage = await gen.agenerate("prompt")
-    assert text == "hello world"
-    assert isinstance(usage, Usage)
+    result = await gen.agenerate("prompt")
+    assert result.text == "hello world"
+    assert result.raw_response is sentinel
+    assert isinstance(result.usage, Usage)
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +120,25 @@ async def test_formatter_raises_formatter_error_on_provider_failure():
         await fmt.aformat("raw text")
     assert exc_info.value.schema_name == "Answer"
     assert "boom" in str(exc_info.value.cause)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty_input", ["", "   ", "\n\t"])
+async def test_formatter_rejects_empty_input_without_calling_provider(empty_input):
+    """Empty raw text must short-circuit before hitting the provider."""
+    provider = FakeProvider(raise_on_structured=RuntimeError("should not be called"))
+    fmt = Formatter(provider, "model-x", Answer)
+    with pytest.raises(SafeGenAIFormatterError) as exc_info:
+        await fmt.aformat(empty_input)
+    assert exc_info.value.schema_name == "Answer"
+    assert "empty" in str(exc_info.value.cause).lower()
+
+
+def test_formatter_rejects_empty_input_sync():
+    provider = FakeProvider(raise_on_structured=RuntimeError("should not be called"))
+    fmt = Formatter(provider, "model-x", Answer)
+    with pytest.raises(SafeGenAIFormatterError):
+        fmt.format("")
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +187,8 @@ async def test_pipeline_succeeds_first_try():
                 return formatted, _usage(20, 8)
             return passing, _usage(15, 6)
 
-    provider = SequentialProvider(text_response="raw", text_usage=_usage(10, 5))
+    fake_raw = {"mock": "response"}
+    provider = SequentialProvider(text_response="raw", raw_response_object=fake_raw, text_usage=_usage(10, 5))
     gen = Generator(provider, "m", "sys")
     fmt = Formatter(provider, "m", Answer)
     val = Validator(provider, "m")
@@ -170,7 +199,7 @@ async def test_pipeline_succeeds_first_try():
     assert result.attempts == 1
     assert result.output == formatted
     assert result.validation_feedback == "great"
-    assert result.raw_response == "raw"
+    assert result.raw_response is fake_raw
     # usage breakdown
     assert result.usage.generator == Usage(10, 5)
     assert result.usage.formatter == Usage(20, 8)
@@ -228,7 +257,8 @@ async def test_pipeline_raises_validation_error_after_all_retries():
                 return formatted, _usage()
             return failing, _usage()
 
-    provider = AlwaysFailProvider(text_response="raw")
+    fake_raw = {"mock": "response"}
+    provider = AlwaysFailProvider(text_response="raw", raw_response_object=fake_raw)
     gen = Generator(provider, "m", "sys")
     fmt = Formatter(provider, "m", Answer)
     val = Validator(provider, "m")
@@ -240,7 +270,7 @@ async def test_pipeline_raises_validation_error_after_all_retries():
     assert err.attempts == 3
     assert err.feedback == "still bad"
     assert err.output == formatted
-    assert err.raw_response == "raw"
+    assert err.raw_response is fake_raw
 
 
 @pytest.mark.asyncio
@@ -321,11 +351,12 @@ def test_agent_usage_total():
 
 def test_validation_error_attrs():
     model = Answer(value="x")
-    err = SafeGenAIValidationError(output=model, feedback="bad", attempts=3, raw_response="raw")
+    sentinel = object()
+    err = SafeGenAIValidationError(output=model, feedback="bad", attempts=3, raw_response=sentinel)
     assert err.output is model
     assert err.feedback == "bad"
     assert err.attempts == 3
-    assert err.raw_response == "raw"
+    assert err.raw_response is sentinel
     assert "3 attempt" in str(err)
 
 
@@ -342,6 +373,81 @@ def test_provider_error_attrs():
     err = SafeGenAIProviderError(provider_name="GoogleGenAI", cause=cause)
     assert err.provider_name == "GoogleGenAI"
     assert err.cause is cause
+
+
+def test_generation_error_message_includes_reasons():
+    err = SafeGenAIGenerationError(finish_reason="SAFETY", block_reason="OTHER")
+    msg = str(err)
+    assert "no text" in msg
+    assert "SAFETY" in msg
+    assert "OTHER" in msg
+
+
+def test_generation_error_message_without_reasons():
+    err = SafeGenAIGenerationError()
+    assert str(err) == "Generator returned no text"
+
+
+# ---------------------------------------------------------------------------
+# GoogleGenAIProvider: empty-response detection
+# ---------------------------------------------------------------------------
+
+
+class _Stub:
+    """Attribute bag for building fake google-genai response objects."""
+
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+
+def test_raise_if_empty_passes_when_text_present():
+    from safe_genai.providers.google import _raise_if_empty
+
+    # Should not raise.
+    _raise_if_empty(_Stub(text="hello"))
+
+
+def test_raise_if_empty_extracts_finish_reason():
+    from safe_genai.providers.google import _raise_if_empty
+
+    response = _Stub(
+        text=None,
+        candidates=[_Stub(finish_reason=_Stub(name="SAFETY"), safety_ratings=["rating"])],
+        prompt_feedback=None,
+    )
+    with pytest.raises(SafeGenAIGenerationError) as exc_info:
+        _raise_if_empty(response)
+    assert exc_info.value.finish_reason == "SAFETY"
+    assert exc_info.value.safety_ratings == ["rating"]
+    assert exc_info.value.raw_response is response
+
+
+def test_raise_if_empty_extracts_block_reason_from_prompt_feedback():
+    from safe_genai.providers.google import _raise_if_empty
+
+    response = _Stub(
+        text="",
+        candidates=[],
+        prompt_feedback=_Stub(block_reason="OTHER", safety_ratings=["r"]),
+    )
+    with pytest.raises(SafeGenAIGenerationError) as exc_info:
+        _raise_if_empty(response)
+    assert exc_info.value.block_reason == "OTHER"
+    assert exc_info.value.safety_ratings == ["r"]
+
+
+def test_raise_if_empty_handles_string_finish_reason():
+    """finish_reason may already be a plain string, not an enum-like object."""
+    from safe_genai.providers.google import _raise_if_empty
+
+    response = _Stub(
+        text=None,
+        candidates=[_Stub(finish_reason="MAX_TOKENS", safety_ratings=None)],
+        prompt_feedback=None,
+    )
+    with pytest.raises(SafeGenAIGenerationError) as exc_info:
+        _raise_if_empty(response)
+    assert exc_info.value.finish_reason == "MAX_TOKENS"
 
 
 # ---------------------------------------------------------------------------

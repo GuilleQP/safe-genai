@@ -37,17 +37,33 @@ class Formatter:
         )
 
     def format(self, raw_text: str) -> tuple[BaseModel, Usage]:
+        if not raw_text or not raw_text.strip():
+            raise SafeGenAIFormatterError(
+                raw_text,
+                self._output_schema.__name__,
+                ValueError("raw text is empty; nothing for the formatter to coerce"),
+            )
         try:
             return self._provider.generate_structured(
                 self._model, self._system_prompt, raw_text, self._output_schema
             )
-        except Exception as e:
+        except SafeGenAIFormatterError:
+            raise
+        except (ValueError, TypeError, KeyError, RuntimeError) as e:
             raise SafeGenAIFormatterError(raw_text, self._output_schema.__name__, e) from e
 
     async def aformat(self, raw_text: str) -> tuple[BaseModel, Usage]:
+        if not raw_text or not raw_text.strip():
+            raise SafeGenAIFormatterError(
+                raw_text,
+                self._output_schema.__name__,
+                ValueError("raw text is empty; nothing for the formatter to coerce"),
+            )
         try:
             return await self._provider.agenerate_structured(
                 self._model, self._system_prompt, raw_text, self._output_schema
             )
-        except Exception as e:
+        except SafeGenAIFormatterError:
+            raise
+        except (ValueError, TypeError, KeyError, RuntimeError) as e:
             raise SafeGenAIFormatterError(raw_text, self._output_schema.__name__, e) from e
