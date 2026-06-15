@@ -1,6 +1,6 @@
 [project]
 name = "safe-genai"
-version = "0.2.1"
+version = "0.3.0"
 description = "Google GenAI wrapper with mandatory generate → format → validate pipeline"
 readme = "README.md"
 license = { text = "MIT" }
