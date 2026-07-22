@@ -19,3 +19,4 @@ class AgentConfig:
     vertexai: bool = False
     vertex_project: str | None = None  # falls back to GOOGLE_CLOUD_PROJECT env var
     vertex_location: str = "us-central1"
+    labels: dict[str, str] | None = None

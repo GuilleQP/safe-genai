@@ -32,6 +32,7 @@ class SafeAgent(Generic[T]):
             vertexai=cfg.vertexai,
             vertex_project=cfg.vertex_project,
             vertex_location=cfg.vertex_location,
+            labels=cfg.labels,
         )
 
         generator = Generator(

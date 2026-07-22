@@ -70,6 +70,7 @@ class GoogleGenAIProvider(BaseProvider):
         vertexai: bool = False,
         vertex_project: str | None = None,
         vertex_location: str = "us-central1",
+        labels: dict[str, str] | None = None,
     ) -> None:
         try:
             import google.genai as genai
@@ -100,6 +101,7 @@ class GoogleGenAIProvider(BaseProvider):
 
         self._genai = genai
         self._genai_types = genai_types
+        self._labels = labels
 
     def generate_text(
         self,
@@ -129,11 +131,7 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         output_schema: type[BaseModel],
     ) -> tuple[BaseModel, Usage]:
-        config = self._genai_types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            response_mime_type="application/json",
-            response_schema=output_schema,
-        )
+        config = self._build_structured_config(system_prompt, output_schema)
         response = self._client.models.generate_content(
             model=model,
             contents=user_prompt,
@@ -169,11 +167,7 @@ class GoogleGenAIProvider(BaseProvider):
         user_prompt: str,
         output_schema: type[BaseModel],
     ) -> tuple[BaseModel, Usage]:
-        config = self._genai_types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            response_mime_type="application/json",
-            response_schema=output_schema,
-        )
+        config = self._build_structured_config(system_prompt, output_schema)
         response = await self._client.aio.models.generate_content(
             model=model,
             contents=user_prompt,
@@ -190,4 +184,15 @@ class GoogleGenAIProvider(BaseProvider):
         return self._genai_types.GenerateContentConfig(
             system_instruction=system_prompt,
             tools=tools,
+            labels=self._labels,
+        )
+
+    def _build_structured_config(
+        self, system_prompt: str, output_schema: type[BaseModel]
+    ) -> object:
+        return self._genai_types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            response_mime_type="application/json",
+            response_schema=output_schema,
+            labels=self._labels,
         )

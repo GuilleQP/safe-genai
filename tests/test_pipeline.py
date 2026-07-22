@@ -497,3 +497,52 @@ def test_google_provider_vertexai_accepts_env_project(monkeypatch):
         mock_ctor.assert_called_once_with(
             vertexai=True, project="my-project", location="us-central1"
         )
+
+
+# ---------------------------------------------------------------------------
+# GoogleGenAIProvider: GCP billing labels
+# ---------------------------------------------------------------------------
+
+
+def _provider_with_mock_client(labels, text_return):
+    """Build a real GoogleGenAIProvider whose transport client is mocked."""
+    from unittest.mock import patch
+
+    from safe_genai.providers.google import GoogleGenAIProvider
+
+    with patch("google.genai.Client", return_value=MagicMock()):
+        provider = GoogleGenAIProvider(api_key="dummy", labels=labels)
+    response = MagicMock()
+    response.text = text_return
+    response.usage_metadata = None
+    provider._client.models.generate_content.return_value = response
+    return provider
+
+
+def test_labels_applied_to_text_generation():
+    labels = {"team": "growth", "feature": "tagline"}
+    provider = _provider_with_mock_client(labels, "hello world")
+
+    provider.generate_text("m", "sys", "prompt", enable_grounding=True)
+
+    config = provider._client.models.generate_content.call_args.kwargs["config"]
+    assert config.labels == labels
+
+
+def test_labels_applied_to_structured_generation():
+    labels = {"team": "growth"}
+    provider = _provider_with_mock_client(labels, '{"value": "x"}')
+
+    provider.generate_structured("m", "sys", "prompt", Answer)
+
+    config = provider._client.models.generate_content.call_args.kwargs["config"]
+    assert config.labels == labels
+
+
+def test_labels_default_to_none():
+    provider = _provider_with_mock_client(None, "hi")
+
+    provider.generate_text("m", "sys", "prompt")
+
+    config = provider._client.models.generate_content.call_args.kwargs["config"]
+    assert config.labels is None
