@@ -407,6 +407,42 @@ def test_raise_if_empty_passes_when_text_present():
     _raise_if_empty(_Stub(text="hello"))
 
 
+def test_extract_usage_folds_thinking_into_output():
+    """Reasoning tokens are billed as output; they must be counted, not dropped."""
+    from safe_genai.providers.google import _extract_usage
+
+    response = _Stub(
+        usage_metadata=_Stub(
+            prompt_token_count=14,
+            candidates_token_count=41,
+            thoughts_token_count=585,
+        )
+    )
+    usage = _extract_usage(response)
+    assert usage.input_tokens == 14
+    assert usage.output_tokens == 41 + 585  # visible answer + thinking
+    assert usage.thinking_tokens == 585
+
+
+def test_extract_usage_handles_missing_thoughts():
+    """Non-thinking models omit thoughts_token_count entirely."""
+    from safe_genai.providers.google import _extract_usage
+
+    response = _Stub(
+        usage_metadata=_Stub(prompt_token_count=10, candidates_token_count=7)
+    )
+    usage = _extract_usage(response)
+    assert usage.output_tokens == 7
+    assert usage.thinking_tokens == 0
+
+
+def test_usage_add_sums_thinking_tokens():
+    a = Usage(input_tokens=1, output_tokens=10, thinking_tokens=6)
+    b = Usage(input_tokens=2, output_tokens=20, thinking_tokens=15)
+    total = a + b
+    assert total == Usage(input_tokens=3, output_tokens=30, thinking_tokens=21)
+
+
 def test_raise_if_empty_extracts_finish_reason():
     from safe_genai.providers.google import _raise_if_empty
 

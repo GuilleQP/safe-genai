@@ -13,9 +13,12 @@ def _extract_usage(response: object) -> Usage:
     meta = getattr(response, "usage_metadata", None)
     if meta is None:
         return Usage()
+    thinking = getattr(meta, "thoughts_token_count", 0) or 0
+    candidates = getattr(meta, "candidates_token_count", 0) or 0
     return Usage(
         input_tokens=getattr(meta, "prompt_token_count", 0) or 0,
-        output_tokens=getattr(meta, "candidates_token_count", 0) or 0,
+        output_tokens=candidates + thinking,
+        thinking_tokens=thinking,
     )
 
 
